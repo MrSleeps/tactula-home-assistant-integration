@@ -1,0 +1,6 @@
+{
+  "config": {
+    "step": {"user": {"title": "Connect Tactula", "description": "Use Home Assistant's existing MQTT broker. Compatible Tactula devices and running modules will be discovered automatically."}},
+    "abort": {"already_configured": "Tactula is already configured.", "mqtt_required": "Set up Home Assistant's MQTT integration first."}
+  }
+}
