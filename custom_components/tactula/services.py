@@ -21,8 +21,7 @@ ACTIONS = {
 def register(hass, hub):
     def resolve(call):
         entities = [entity for entity in hub.entities.values()
-                    if entity.available and (device := hub.device(entity.suffix))
-                    and device.id == call.data["device_id"]]
+                    if entity.available and hub.matches_device_id(entity.suffix, call.data["device_id"])]
         if len(entities) != 1:
             raise ServiceValidationError("Choose an available Tactula device with Advanced Timers running")
         return entities[0]

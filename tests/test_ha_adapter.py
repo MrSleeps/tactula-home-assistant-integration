@@ -13,7 +13,8 @@ except ImportError:
 else:
     HA = True
     from custom_components.tactula.hub import Hub
-    from custom_components.tactula.timer_list import TactulaTimerList
+    from custom_components.tactula.timer_list import TactulaTimerList, async_setup_entry
+    from homeassistant.helpers.entity_platform import EntityPlatform
     from homeassistant.components.timer_list import TimerStatus
     from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
@@ -21,13 +22,13 @@ else:
 @skipUnless(HA, "Home Assistant 2026.12.2 / Python 3.14 required")
 class AdapterTests(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.hub = Hub(Mock())
+        self.hub = Hub(Mock(), "tactula-entry")
         self.hub.device = Mock(return_value=SimpleNamespace(id="registry-id"))
         self.hub.online.add("909dd0")
         self.topic = "tactula/909dd0/extensions/advanced-timers/state"
         self.snapshot = {"version": 1, "instance": 123, "enabled": True, "records": []}
         self.feed()
-        self.entity = TactulaTimerList(self.hub, "909dd0")
+        self.entity = TactulaTimerList(self.hub, "909dd0", self.hub.device("909dd0"))
         self.entity.async_write_ha_state = Mock()
         self.entity._notify = Mock()
         self.entity._loaded = True
@@ -87,3 +88,105 @@ class AdapterTests(IsolatedAsyncioTestCase):
             with self.assertRaises(HomeAssistantError):
                 await self.entity.async_create_timer(name="Tea", duration=timedelta(seconds=60))
         self.assertFalse(self.hub.pending)
+
+
+@skipUnless(HA, "Home Assistant 2026.12.2 / Python 3.14 required")
+class IdentityTests(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.hass = Mock()
+        self.hass.config_entries.async_entries.return_value = [
+            SimpleNamespace(entry_id="mqtt-entry", disabled_by=None)
+        ]
+        self.hub = Hub(self.hass, "tactula-entry")
+        self.bedroom = SimpleNamespace(id="bedroom", disabled_by=None, name="Firmware Bedroom",
+                                       name_by_user="Bedroom Tactula", area_id="bedroom-area")
+        self.office = SimpleNamespace(id="office", disabled_by=None, name="Office Tactula",
+                                      name_by_user=None, area_id="office-area")
+        self.legacy = SimpleNamespace(id="legacy", disabled_by=None, name="Tactula",
+                                      name_by_user=None, area_id=None)
+        self.entries = {
+            (("mqtt", "tactula_eec3f7"), "mqtt-entry"): self.bedroom,
+            (("mqtt", "tactula_909dd0"), "mqtt-entry"): self.office,
+            (("mqtt", "tactula_eec3f7"), "tactula-entry"): self.legacy,
+        }
+        self.registry = Mock()
+        self.registry.async_get_device_by_identifier.side_effect = lambda key, entry: self.entries.get((key, entry))
+        self.registry_patch = patch("custom_components.tactula.hub.dr.async_get", return_value=self.registry)
+        self.registry_patch.start()
+        self.addCleanup(self.registry_patch.stop)
+
+    def state(self, suffix):
+        self.hub.state(SimpleNamespace(
+            topic=f"tactula/{suffix}/extensions/advanced-timers/state",
+            retain=False, payload=json.dumps({"version": 1, "instance": 123, "enabled": True, "records": []})
+        ))
+
+    def online(self, suffix):
+        self.hub.status(SimpleNamespace(topic=f"tactula/{suffix}/status", payload="online"))
+
+    async def test_reuses_exact_mqtt_device_and_keeps_overrides(self):
+        entity = TactulaTimerList(self.hub, "eec3f7", self.hub.device("eec3f7"))
+        self.assertIsNone(entity.device_info)
+        # Exercise HA's actual device selection method, not a fake merge.
+        attached = EntityPlatform._async_get_entity_device(Mock(), entity, "tactula-entry", None)
+        self.assertIs(attached, self.bedroom)
+        self.assertEqual(attached.name_by_user, "Bedroom Tactula")
+        self.assertEqual(attached.area_id, "bedroom-area")
+        self.assertEqual(entity.unique_id, "eec3f7_advanced_timers")
+        self.registry.async_get_or_create_from_info.assert_not_called()
+        self.registry.async_update_device.assert_not_called()
+
+    async def test_discovery_orders_and_multiple_devices(self):
+        entry = Mock(runtime_data=self.hub)
+        add = Mock()
+        await async_setup_entry(self.hass, entry, add)
+        del self.entries[(("mqtt", "tactula_eec3f7"), "mqtt-entry")]
+        self.state("eec3f7")
+        self.online("eec3f7")
+        self.assertIsNone(self.hub.fresh("eec3f7"))
+        add.assert_not_called()
+        self.entries[(("mqtt", "tactula_eec3f7"), "mqtt-entry")] = self.bedroom
+        self.hub.expire(None)
+        self.online("909dd0")
+        self.state("909dd0")
+        self.state("eec3f7")
+        self.assertEqual(add.call_count, 2)
+        self.assertIs(self.hub.entities["eec3f7"].device_entry, self.bedroom)
+        self.assertIs(self.hub.entities["909dd0"].device_entry, self.office)
+        self.assertNotEqual(self.hub.entities["eec3f7"].unique_id, self.hub.entities["909dd0"].unique_id)
+
+    async def test_old_action_targets_and_absent_or_disabled_source(self):
+        self.assertTrue(self.hub.matches_device_id("eec3f7", "bedroom"))
+        self.assertTrue(self.hub.matches_device_id("eec3f7", "legacy"))
+        self.assertFalse(self.hub.matches_device_id("909dd0", "legacy"))
+        self.bedroom.disabled_by = "user"
+        self.assertIsNone(self.hub.device("eec3f7"))
+        self.assertFalse(self.hub.matches_device_id("eec3f7", "legacy"))
+
+    async def test_legacy_label_preserves_user_metadata(self):
+        with patch("custom_components.tactula.hub.er.async_get"), \
+             patch("custom_components.tactula.hub.er.async_entries_for_device", return_value=[]):
+            self.hub.label_legacy_device("eec3f7")
+            self.registry.async_update_device.assert_called_once_with("legacy", name="Bedroom Tactula (legacy)")
+            self.registry.async_update_device.reset_mock()
+            self.legacy.name_by_user = "My custom name"
+            self.legacy.area_id = "custom-area"
+            self.hub.label_legacy_device("eec3f7")
+            self.registry.async_update_device.assert_not_called()
+            self.registry.async_remove_device.assert_not_called()
+
+    async def test_reattach_registry_entity_after_mqtt_recreation(self):
+        self.online("eec3f7")
+        self.state("eec3f7")
+        entity = TactulaTimerList(self.hub, "eec3f7", self.bedroom)
+        entity.hass = self.hass
+        entity.entity_id = "timer_list.tactula_advanced_timers"
+        entity.registry_entry = SimpleNamespace(device_id="legacy")
+        entity._loaded = True
+        entity.async_write_ha_state = Mock()
+        entity._notify = Mock()
+        with patch("custom_components.tactula.timer_list.er.async_get") as registry:
+            entity._changed("eec3f7")
+            registry.return_value.async_update_entity.assert_called_once_with(
+                "timer_list.tactula_advanced_timers", device_id="bedroom")
+        self.registry.async_update_device.assert_not_called()

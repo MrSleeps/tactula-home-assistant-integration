@@ -9,3 +9,9 @@ Audited 22 December 2026 against the following repository main heads:
 - [HA 2026.12.2 MQTT client](https://github.com/home-assistant/core/blob/2026.12.2/homeassistant/components/mqtt/client.py): async subscribe/publish, broker connection state and existing config entry are reused. No broker credentials are added.
 
 No repository changes were needed in Companion or Voice Assist. This is a coordinated development preview with two companion PRs, not a firmware/module release. Full Home Assistant integration and device acceptance tests remain required.
+
+## v0.1.1 device identity follow-up
+
+Home Assistant 2026.12.2's [device registry](https://github.com/home-assistant/core/blob/2026.12.2/homeassistant/helpers/device_registry.py) scopes identifiers per config entry. Firmware publishes the same immutable `tactula_<six-hex>` identifier and configured device name as before; the generic v0.1.0 device was caused by passing DeviceInfo with only that identifier. [Core's Template entity implementation](https://github.com/home-assistant/core/blob/2026.12.2/homeassistant/components/template/entity.py) attaches to an existing registry device via `self.device_entry`; the [entity platform](https://github.com/home-assistant/core/blob/2026.12.2/homeassistant/helpers/entity_platform.py) uses that entry directly when there is no DeviceInfo, and the entity registry permits cross-entry attachments. Native timer intents use the origin device's entity list, so this aligns the timer list with the MQTT device ID forwarded by Voice Assist. The existing entity's ID and overrides are retained by HA registry updates. No new MQTT identity, firmware modification, global intent interception or device deletion is required.
+
+Brand icon: rasterized the existing official [Tactula logo emblem](https://github.com/MrSleeps/tactula/blob/main/web/tactula-logo.svg) at 256 and 512 pixels, under HA's supported local `brand/` path. No separate brands repository PR is required.

@@ -10,7 +10,7 @@ from .services import register, unregister
 async def async_setup_entry(hass, entry):
     if not await mqtt.async_wait_for_mqtt_client(hass):
         raise ConfigEntryNotReady("MQTT must be configured first")
-    hub = Hub(hass)
+    hub = Hub(hass, entry.entry_id)
     entry.runtime_data = hub
     try:
         await hub.start()
