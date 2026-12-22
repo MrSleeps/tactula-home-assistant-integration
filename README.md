@@ -1,3 +1,90 @@
 # Tactula Home Assistant Integration
 
-Development repository for the Tactula integration.
+Version **0.1.0 development preview**. Tactula's optional native integration brings the Advanced Timers module into Home Assistant as a real `timer_list` entity. Timers remain device-owned and continue to count without Home Assistant or the network.
+
+## Requirements
+
+- Home Assistant Core **2026.12.2 or later** (the first supported/test-target version; earlier versions are not supported).
+- A configured Home Assistant MQTT integration, using the same trusted broker as Tactula.
+- Tactula firmware with the optional MQTT state SDK ([firmware PR #359](https://github.com/MrSleeps/ESP32-Touchscreen-bedroom/pull/359)).
+- The matching Advanced Timers ELF ([modules PR #83](https://github.com/MrSleeps/tactula-Modules/pull/83)), running with **Allow MQTT timer control** enabled.
+- For voice commands, a working Home Assistant Assist pipeline. Tactula Voice Assist must pass its registered device ID (already implemented in compatible Voice Assist builds).
+
+No Companion app, extra broker connection, API token or manual YAML is required. Existing MQTT devices, entities, notifications and legacy command topics remain untouched.
+
+## Install
+
+Development: copy the complete `custom_components/tactula` directory from this branch into Home Assistant's `config/custom_components/` directory, then restart Home Assistant. For normal releases after merging/tagging, add this repository to HACS as a custom **Integration** repository and install Tactula. HACS packaging is present but not yet validated on an installed system.
+
+In **Settings > Devices & services > Add integration**, select **Tactula** and submit. The integration uses the existing MQTT connection and discovers compatible running Advanced Timers modules automatically. On each existing Tactula MQTT device, a new **Advanced Timers** timer-list entity appears once a live state heartbeat arrives. It uses the existing device registry identifier rather than creating another device. If a module is not running or lacks the new capability, its list will not appear; existing MQTT entities continue working normally.
+
+Assign each Tactula MQTT device to its correct area, e.g. Bedroom, Office or Living room. Ensure its timer-list entity is enabled and exposed to Assist where relevant.
+
+## Voice control with Jeeves
+
+Using Home Assistant's native Assist conversation agent, speak from the intended Tactula's Voice Assist microphone:
+
+- "Set a 15 minute pasta timer"
+- "How long is left on my pasta timer?"
+- "Pause the pasta timer"
+- "Resume the pasta timer"
+- "Add two minutes to the pasta timer"
+- "Cancel the pasta timer"
+
+These use the built-in Home Assistant timer intents; no custom sentences or replacement intent handlers are installed. Home Assistant selects the timer list attached to the originating device for a new timer. It also uses device and area context for finding existing timers; explicit room qualifiers for status/control depend on native Assist's language and matching behavior. In this version, a bare start request from a different voice satellite or text Assist does not automatically route to a Tactula in its area. Explicitly target the desired device in an action instead. Other conversation agents have their own timer support.
+
+Native intent integration relies on Home Assistant's 2026.12.2 timer-list implementation and must be tested with the actual pipeline. Home Assistant's own delayed-command timers and other satellites are not replaced.
+
+## Automations and actions
+
+Home Assistant's native timer-list actions include create, list/get, pause, unpause, cancel, finish, add/subtract time and remove. Select the Tactula timer-list entity in Developer Tools > Actions. The following convenience actions target the existing Tactula device directly; choose it in the device picker.
+
+```yaml
+action: tactula.start_timer
+data:
+  device_id: YOUR_HA_DEVICE_REGISTRY_ID
+  name: Pasta
+  duration: 900
+```
+
+Duration is seconds (1–86399). The action also supports an optional response containing the new timer ID. `device_id` is the Home Assistant registry ID, not the six-digit MQTT suffix.
+
+```yaml
+action: tactula.pause_timer
+data:
+  device_id: YOUR_HA_DEVICE_REGISTRY_ID
+  name: Pasta
+```
+
+Other named actions: `tactula.resume_timer`, `tactula.cancel_timer`, `tactula.restart_timer`, `tactula.add_minute`, `tactula.clear_timer`. Names are matched case-insensitively; ambiguous names are refused. Native timer-list actions can use the unique run ID when names collide.
+
+Local timer slots are limited to six, including finished timers awaiting clearance. The MQTT protocol supports named or automatically named starts, and scoped controls support precise whole-second adjustments up to the module limit. Confirmed commands wait for the module acknowledgement; a rejected command or timeout is reported rather than optimistically claiming success. If a request times out, check the list/device before retrying.
+
+## Architecture and failure behavior
+
+- One integration entry reuses Home Assistant's MQTT client. It observes `tactula/+/status` and listens for module-specific non-retained state on `tactula/+/extensions/advanced-timers/state`.
+- Discovery requires a current snapshot plus the canonical existing MQTT registry identifier `("mqtt", "tactula_<hex>")`. Supported modules are identified by their versioned state contracts; other modules can gain platform adapters in later releases.
+- The firmware owner loop collects bounded snapshots; the existing MQTT worker publishes them every two seconds without retaining timer names/state. A module-instance nonce plus run ID protects against outdated controls after reboot/reload. A random request token correlates acknowledgements. The integration serializes commands per device.
+- Offline device state or missing heartbeats expires within approximately six seconds; Home Assistant marks the timer list unavailable. It never invents completion from a disconnect. The actual timer keeps running locally until the extension/device stops. A reboot or extension reload clears local timers, as before.
+- Native timer-list timestamps and changes initiated on the touchscreen are sampled at heartbeat cadence; creation/finish timestamps for timers already present when HA connects are approximate (first observation). Canceled timers are archived in HA memory (up to six) until cleared or disconnected. The integration does not cause duplicate audio or change existing timer completion notifications.
+- The broker remains the trust boundary. Keep it authenticated, use appropriate ACLs and do not expose it publicly. Timer names and state are visible to anyone permitted to subscribe. Voice and automation actions honor HA entity-control permissions. Disabling MQTT timer control prevents scoped commands while allowing read-only state.
+- The optional Companion app remains responsible for pairing, galleries, sounds and page management; it is not required here.
+
+## Testing
+
+```sh
+python -m unittest discover -s tests -v
+python -m compileall -q custom_components tests
+```
+
+Protocol tests need only Python 3.12+. The HA-adapter tests require Home Assistant Core 2026.12.2, Python 3.14.2+ and its MQTT dependencies. CI is configured to run both. Firmware builds, installation, live MQTT packet timing, native Assist, HACS and hardware are not validated by unit tests.
+
+Before merging, build an isolated firmware candidate per board and the matching module ELF. Use an existing non-production Tactula where possible:
+1. Start a 15-second named timer from the device and check the HA list; pause, resume, add two minutes, restart/clear, and verify one completion alert.
+2. Start a timer through `tactula.start_timer` and native `timer_list.create_timer`. Test a duplicate name, full six slots and an unnamed timer. No successful response for rejected/disabled commands.
+3. Say the examples through Bedroom and Office Voice Assist; verify each start appears only on the originating device. Check status/pause/cancel and native time adjustments.
+4. Stop the module, power-cycle a Tactula, disconnect Wi-Fi and broker, restart HA and reload the integration. Verify unavailable state, fresh discovery, no duplicate devices or replayed commands and local timers surviving HA downtime.
+5. Test S3 and both P4 models, with the existing dashboard, MQTT controls and Companion pairing unchanged. Test one old firmware/module pair to confirm its existing behavior is preserved.
+6. Verify HACS installation after a release is published.
+
+See [audit notes](docs/audit.md) for inspected code and native Assist compatibility.

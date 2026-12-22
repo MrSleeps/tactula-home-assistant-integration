@@ -1,0 +1,99 @@
+start_timer:
+  name: Start timer
+  description: Start a local countdown and wait for Tactula to confirm it.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tactula
+    name:
+      selector:
+        text: null
+    duration:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 86399
+          step: 1
+          unit_of_measurement: seconds
+          mode: box
+pause_timer:
+  name: Pause timer
+  description: Pause a named timer.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tactula
+    name:
+      required: true
+      selector:
+        text: null
+resume_timer:
+  name: Resume timer
+  description: Resume a named timer.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tactula
+    name:
+      required: true
+      selector:
+        text: null
+cancel_timer:
+  name: Cancel timer
+  description: Cancel a named timer.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tactula
+    name:
+      required: true
+      selector:
+        text: null
+restart_timer:
+  name: Restart timer
+  description: Restart a named timer at its original duration.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tactula
+    name:
+      required: true
+      selector:
+        text: null
+add_minute:
+  name: Add one minute
+  description: Add 60 seconds to a named timer.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tactula
+    name:
+      required: true
+      selector:
+        text: null
+clear_timer:
+  name: Clear timer
+  description: Remove a named timer from the timer list.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tactula
+    name:
+      required: true
+      selector:
+        text: null
