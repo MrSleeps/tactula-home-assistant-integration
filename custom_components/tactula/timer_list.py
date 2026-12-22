@@ -7,7 +7,7 @@ from homeassistant.components.timer_list import (
 )
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 
@@ -17,7 +17,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
     @callback
     def discover(suffix):
         if suffix not in hub.entities and hub.fresh(suffix) is not None:
-            entity = TactulaTimerList(hub, suffix)
+            device = hub.device(suffix)
+            if device is None:
+                return
+            entity = TactulaTimerList(hub, suffix, device)
             hub.entities[suffix] = entity
             async_add_entities([entity])
 
@@ -37,12 +40,14 @@ class TactulaTimerList(TimerListEntity):
         | TimerListEntityFeature.REMOVE_TIMER | TimerListEntityFeature.FINISH_TIMER
     )
 
-    def __init__(self, hub, suffix):
+    def __init__(self, hub, suffix, device):
         super().__init__()
         self.hub = hub
         self.suffix = suffix
         self._attr_unique_id = f"{suffix}_advanced_timers"
-        self._attr_device_info = DeviceInfo(identifiers={("mqtt", f"tactula_{suffix}")})
+        # Same cross-entry entity attachment used by HA Template and other
+        # helper integrations. DeviceInfo would create a *new* owned device.
+        self.device_entry = device
         self._items = {}
         self._cancelled = {}
         self._instance = None
@@ -71,6 +76,7 @@ class TactulaTimerList(TimerListEntity):
         self.hub.listeners.append(self._changed)
         self.async_on_remove(lambda: self.hub.listeners.remove(self._changed))
         self._changed(self.suffix)
+        self.hub.label_legacy_device(self.suffix)
 
     async def async_will_remove_from_hass(self):
         self._loaded = False
@@ -81,6 +87,15 @@ class TactulaTimerList(TimerListEntity):
         if suffix != self.suffix or not self._loaded:
             return
         snapshot = self.hub.fresh(suffix)
+        if snapshot is not None and self.registry_entry is not None:
+            # If the MQTT config entry/device was removed and recreated while
+            # Tactula remained loaded, reattach without changing entity ID or
+            # user options. Normal registration already migrates v0.1.0.
+            device = self.hub.device(suffix)
+            if device is not None and self.registry_entry.device_id != device.id:
+                er.async_get(self.hass).async_update_entity(
+                    self.entity_id, device_id=device.id
+                )
         if snapshot is None:
             self._items.clear()
             self._cancelled.clear()

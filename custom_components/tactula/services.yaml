@@ -6,7 +6,9 @@ start_timer:
       required: true
       selector:
         device:
-          integration: tactula
+          entity:
+            domain: timer_list
+            integration: tactula
     name:
       selector:
         text: null
@@ -27,7 +29,9 @@ pause_timer:
       required: true
       selector:
         device:
-          integration: tactula
+          entity:
+            domain: timer_list
+            integration: tactula
     name:
       required: true
       selector:
@@ -40,7 +44,9 @@ resume_timer:
       required: true
       selector:
         device:
-          integration: tactula
+          entity:
+            domain: timer_list
+            integration: tactula
     name:
       required: true
       selector:
@@ -53,7 +59,9 @@ cancel_timer:
       required: true
       selector:
         device:
-          integration: tactula
+          entity:
+            domain: timer_list
+            integration: tactula
     name:
       required: true
       selector:
@@ -66,7 +74,9 @@ restart_timer:
       required: true
       selector:
         device:
-          integration: tactula
+          entity:
+            domain: timer_list
+            integration: tactula
     name:
       required: true
       selector:
@@ -79,7 +89,9 @@ add_minute:
       required: true
       selector:
         device:
-          integration: tactula
+          entity:
+            domain: timer_list
+            integration: tactula
     name:
       required: true
       selector:
@@ -92,7 +104,9 @@ clear_timer:
       required: true
       selector:
         device:
-          integration: tactula
+          entity:
+            domain: timer_list
+            integration: tactula
     name:
       required: true
       selector:

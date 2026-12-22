@@ -1,6 +1,6 @@
 # Tactula Home Assistant Integration
 
-Version **0.1.0 development preview**. Tactula's optional native integration brings the Advanced Timers module into Home Assistant as a real `timer_list` entity. Timers remain device-owned and continue to count without Home Assistant or the network.
+Version **0.1.1 development preview**. Tactula's optional native integration brings the Advanced Timers module into Home Assistant as a real `timer_list` entity. Timers remain device-owned and continue to count without Home Assistant or the network.
 
 ## Requirements
 
@@ -16,7 +16,13 @@ No Companion app, extra broker connection, API token or manual YAML is required.
 
 Development: copy the complete `custom_components/tactula` directory from this branch into Home Assistant's `config/custom_components/` directory, then restart Home Assistant. For normal releases after merging/tagging, add this repository to HACS as a custom **Integration** repository and install Tactula. HACS packaging is present but not yet validated on an installed system.
 
-In **Settings > Devices & services > Add integration**, select **Tactula** and submit. The integration uses the existing MQTT connection and discovers compatible running Advanced Timers modules automatically. On each existing Tactula MQTT device, a new **Advanced Timers** timer-list entity appears once a live state heartbeat arrives. It uses the existing device registry identifier rather than creating another device. If a module is not running or lacks the new capability, its list will not appear; existing MQTT entities continue working normally.
+In **Settings > Devices & services > Add integration**, select **Tactula** and submit. The integration uses the existing MQTT connection and discovers compatible running Advanced Timers modules automatically. On each existing Tactula MQTT device, a new **Advanced Timers** timer-list entity appears once a live state heartbeat arrives. The entity attaches to the existing MQTT device registry entry, inheriting its HA name and area without writing them. HA 2026.8+ scopes device identifiers by config entry; merely returning DeviceInfo with the same identifier would create a second device. If a module is not running or lacks the new capability, its list will not appear; existing MQTT entities continue working normally.
+
+### Upgrading from 0.1.0
+
+Restart Home Assistant after installing 0.1.1. Existing timer-list entities keep their unique ID, entity ID and entity settings, and attach to their original MQTT device on the next fresh state. No firmware or module update is necessary. An empty historical integration-owned device record may remain, labelled with the source name and `(legacy)` when it has no user name. It is intentionally not deleted: older Tactula actions may still target its registry ID, and its user-assigned names/areas are left intact. Both original and legacy device IDs are accepted by the convenience actions. If you no longer need that legacy record, audit any device-ID references before manually removing it; do not delete the MQTT device. New installs do not create legacy records.
+
+The Tactula icon ships in the integration's `brand/` directory (Home Assistant 2026.3+); HACS catalogue display may use a separate cache.
 
 Assign each Tactula MQTT device to its correct area, e.g. Bedroom, Office or Living room. Ensure its timer-list entity is enabled and exposed to Assist where relevant.
 
@@ -63,7 +69,7 @@ Local timer slots are limited to six, including finished timers awaiting clearan
 ## Architecture and failure behavior
 
 - One integration entry reuses Home Assistant's MQTT client. It observes `tactula/+/status` and listens for module-specific non-retained state on `tactula/+/extensions/advanced-timers/state`.
-- Discovery requires a current snapshot plus the canonical existing MQTT registry identifier `("mqtt", "tactula_<hex>")`. Supported modules are identified by their versioned state contracts; other modules can gain platform adapters in later releases.
+- Discovery requires a current snapshot plus the canonical existing MQTT registry identifier `("mqtt", "tactula_<hex>")`. Lookup is scoped to the MQTT config entry; state received before status or registry creation is buffered only for the normal freshness window. Supported modules are identified by their versioned state contracts; other modules can gain platform adapters in later releases.
 - The firmware owner loop collects bounded snapshots; the existing MQTT worker publishes them every two seconds without retaining timer names/state. A module-instance nonce plus run ID protects against outdated controls after reboot/reload. A random request token correlates acknowledgements. The integration serializes commands per device.
 - Offline device state or missing heartbeats expires within approximately six seconds; Home Assistant marks the timer list unavailable. It never invents completion from a disconnect. The actual timer keeps running locally until the extension/device stops. A reboot or extension reload clears local timers, as before.
 - Native timer-list timestamps and changes initiated on the touchscreen are sampled at heartbeat cadence; creation/finish timestamps for timers already present when HA connects are approximate (first observation). Canceled timers are archived in HA memory (up to six) until cleared or disconnected. The integration does not cause duplicate audio or change existing timer completion notifications.
@@ -79,12 +85,13 @@ python -m compileall -q custom_components tests
 
 Protocol tests need only Python 3.12+. The HA-adapter tests require Home Assistant Core 2026.12.2, Python 3.14.2+ and its MQTT dependencies. CI is configured to run both. Firmware builds, installation, live MQTT packet timing, native Assist, HACS and hardware are not validated by unit tests.
 
-Before merging, build an isolated firmware candidate per board and the matching module ELF. Use an existing non-production Tactula where possible:
+For the initial firmware/module capability rollout, use an isolated candidate per board. For the 0.1.1 identity-only upgrade, compatible firmware/module builds can be reused. Use an existing non-production Tactula where possible:
 1. Start a 15-second named timer from the device and check the HA list; pause, resume, add two minutes, restart/clear, and verify one completion alert.
 2. Start a timer through `tactula.start_timer` and native `timer_list.create_timer`. Test a duplicate name, full six slots and an unnamed timer. No successful response for rejected/disabled commands.
 3. Say the examples through Bedroom and Office Voice Assist; verify each start appears only on the originating device. Check status/pause/cancel and native time adjustments.
 4. Stop the module, power-cycle a Tactula, disconnect Wi-Fi and broker, restart HA and reload the integration. Verify unavailable state, fresh discovery, no duplicate devices or replayed commands and local timers surviving HA downtime.
 5. Test S3 and both P4 models, with the existing dashboard, MQTT controls and Companion pairing unchanged. Test one old firmware/module pair to confirm its existing behavior is preserved.
-6. Verify HACS installation after a release is published.
+6. Upgrade an existing 0.1.0 install; verify the original MQTT device ID, name, area and timer entity ID survive; new installations create no duplicate. Verify legacy action targets still work, and check the icon in Settings > Devices & services.
+7. Verify HACS installation after a release is published.
 
 See [audit notes](docs/audit.md) for inspected code and native Assist compatibility.
