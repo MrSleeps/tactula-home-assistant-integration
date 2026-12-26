@@ -1,6 +1,6 @@
 start_timer:
   name: Start timer
-  description: Start a local countdown and wait for Tactula to confirm it.
+  description: Start a timer on a Tactula or the selected device room primary, and wait for confirmation.
   fields:
     device_id:
       required: true
@@ -12,6 +12,13 @@ start_timer:
     name:
       selector:
         text: null
+    scope:
+      selector:
+        select:
+          options:
+            - local
+            - room
+            - global
     duration:
       required: true
       selector:

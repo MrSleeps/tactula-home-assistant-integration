@@ -22,6 +22,11 @@ def register(hass, hub):
     def resolve(call):
         entities = [entity for entity in hub.entities.values()
                     if entity.available and hub.matches_device_id(entity.suffix, call.data["device_id"])]
+        if not entities:
+            owner = hub.room_owner(call.data["device_id"])
+            candidate = hub.entities.get(owner)
+            if candidate and candidate.available:
+                entities = [candidate]
         if len(entities) != 1:
             raise ServiceValidationError("Choose an available Tactula device with Advanced Timers running")
         return entities[0]
@@ -35,7 +40,8 @@ def register(hass, hub):
                                    permission=POLICY_CONTROL, perm_category=CAT_ENTITIES)
         if call.service == "start_timer":
             timer_id = await entity.async_create_timer(name=call.data.get("name"),
-                                                       duration=timedelta(seconds=call.data["duration"]))
+                                                       duration=timedelta(seconds=call.data["duration"]),
+                                                       scope=call.data.get("scope"))
             if call.return_response:
                 return {"timer_id": timer_id}
             return None
@@ -60,6 +66,7 @@ def register(hass, hub):
         if action == "start_timer":
             fields[probatio.Required("duration")] = probatio.All(int, probatio.Range(min=1, max=86399))
             fields[probatio.Optional("name")] = cv.string
+            fields[probatio.Optional("scope")] = probatio.In(("local", "room", "global"))
         else:
             fields[probatio.Required("name")] = cv.string
         hass.services.async_register(DOMAIN, action, handle, schema=probatio.Schema(fields),

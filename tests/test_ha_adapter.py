@@ -137,7 +137,7 @@ class IdentityTests(IsolatedAsyncioTestCase):
         self.registry.async_update_device.assert_not_called()
 
     async def test_discovery_orders_and_multiple_devices(self):
-        entry = Mock(runtime_data=self.hub)
+        entry = Mock(runtime_data=self.hub, options={})
         add = Mock()
         await async_setup_entry(self.hass, entry, add)
         del self.entries[(("mqtt", "tactula_eec3f7"), "mqtt-entry")]
