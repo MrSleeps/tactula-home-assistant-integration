@@ -13,7 +13,7 @@ except ImportError:
 else:
     HA = True
     from custom_components.tactula.hub import Hub
-    from custom_components.tactula.timer_list import TactulaTimerList, async_setup_entry
+    from custom_components.tactula.timer_list import SatelliteTimerList, TactulaTimerList, async_setup_entry
     from homeassistant.helpers.entity_platform import EntityPlatform
     from homeassistant.components.timer_list import TimerStatus
     from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -37,6 +37,16 @@ class AdapterTests(IsolatedAsyncioTestCase):
 
     def feed(self, *, retain=False):
         self.hub.state(SimpleNamespace(topic=self.topic, retain=retain, payload=json.dumps(self.snapshot)))
+
+    async def test_satellite_alias_features_and_delegation(self):
+        self.hub.entities["909dd0"] = self.entity
+        self.hub.room_owner = Mock(return_value="909dd0")
+        alias = SatelliteTimerList(self.hub, SimpleNamespace(id="dot-id"))
+        self.assertEqual(alias.supported_features, self.entity.supported_features)
+        self.assertTrue(alias.available)
+        self.entity.async_create_timer = AsyncMock(return_value="123:1")
+        self.assertEqual(await alias.async_create_timer(name="Tea", duration=timedelta(seconds=60)), "123:1")
+        self.entity.async_create_timer.assert_awaited_once_with(name="Tea", duration=timedelta(seconds=60))
 
     async def test_start_and_pause_confirmed(self):
         async def publish(_hass, topic, payload, **kwargs):

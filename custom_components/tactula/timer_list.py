@@ -11,6 +11,15 @@ from homeassistant.helpers import entity_registry as er, device_registry as dr
 from homeassistant.util import dt as dt_util
 
 
+# Entity.__init_subclass__ in HA wraps _attr_supported_features on each
+# concrete entity type. Share the raw enum mask, never the wrapped class attr.
+TIMER_FEATURES = (
+    TimerListEntityFeature.CREATE_TIMER | TimerListEntityFeature.PAUSE_TIMER
+    | TimerListEntityFeature.CANCEL_TIMER | TimerListEntityFeature.ADD_TIME
+    | TimerListEntityFeature.REMOVE_TIMER | TimerListEntityFeature.FINISH_TIMER
+)
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     hub = entry.runtime_data
 
@@ -56,11 +65,7 @@ class TactulaTimerList(TimerListEntity):
     _attr_has_entity_name = True
     _attr_name = "Advanced Timers"
     _attr_icon = "mdi:timer-outline"
-    _attr_supported_features = (
-        TimerListEntityFeature.CREATE_TIMER | TimerListEntityFeature.PAUSE_TIMER
-        | TimerListEntityFeature.CANCEL_TIMER | TimerListEntityFeature.ADD_TIME
-        | TimerListEntityFeature.REMOVE_TIMER | TimerListEntityFeature.FINISH_TIMER
-    )
+    _attr_supported_features = TIMER_FEATURES
 
     def __init__(self, hub, suffix, device):
         super().__init__()
@@ -274,7 +279,7 @@ class SatelliteTimerList(TimerListEntity):
     _attr_has_entity_name = True
     _attr_name = "Room timers"
     _attr_icon = "mdi:timer-outline"
-    _attr_supported_features = TactulaTimerList._attr_supported_features
+    _attr_supported_features = TIMER_FEATURES
 
     def __init__(self, hub, device):
         super().__init__()
