@@ -11,7 +11,7 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from datetime import timedelta
 from .const import STATE_TTL, COMMAND_TIMEOUT
-from .protocol import START_ACTIONS, command, decode, device_from_topic
+from .protocol import ID, START_ACTIONS, command, decode, device_from_topic
 from .routing import primary_for, projected, mirror_payload
 
 
@@ -20,6 +20,7 @@ class Hub:
         self.hass = hass
         self.entry_id = entry_id
         self.online = set()
+        self.status_known = set()
         self.states = {}
         self.entities = {}
         self.listeners = []
@@ -48,7 +49,7 @@ class Hub:
         return matches[0] if len(matches) == 1 else None
 
     def legacy_device(self, suffix):
-        """Resolve only the v0.1.0 integration-owned record, if present."""
+        """Resolve the linked integration record (including v0.1.0 legacy IDs)."""
         return dr.async_get(self.hass).async_get_device_by_identifier(
             ("mqtt", f"tactula_{suffix}"), self.entry_id
         )
@@ -58,7 +59,8 @@ class Hub:
         """Keep old action targets usable without leaving an anonymous device."""
         source = self.device(suffix)
         legacy = self.legacy_device(suffix)
-        if source is None or legacy is None or legacy.name_by_user:
+        if (source is None or legacy is None or legacy.name_by_user
+                or getattr(legacy, "via_device_id", None) == source.id):
             return
         if er.async_entries_for_device(er.async_get(self.hass), legacy.id,
                                       include_disabled_entities=True):
@@ -77,6 +79,18 @@ class Hub:
             return True
         legacy = self.legacy_device(suffix)
         return legacy is not None and legacy.id == device_id
+
+    def is_tactula_device_id(self, device_id):
+        """Reject room fallback for a physical or linked Tactula without timers."""
+        device = dr.async_get(self.hass).async_get(device_id)
+        if device is None:
+            return False
+        owners = {self.entry_id, *(entry.entry_id for entry in self.hass.config_entries.async_entries("mqtt"))}
+        return device.config_entry_id in owners and any(
+            domain == "mqtt" and identifier.startswith("tactula_")
+            and ID.fullmatch(identifier.removeprefix("tactula_"))
+            for domain, identifier in device.identifiers
+        )
 
     def devices(self):
         result = {}
@@ -147,10 +161,11 @@ class Hub:
         if suffix is None:
             return
         if message.payload == "online":
+            self.status_known.add(suffix)
             self.online.add(suffix)
-            if self.fresh(suffix) is not None:
-                self.notify(suffix)
+            self.notify(suffix)
         elif message.payload == "offline":
+            self.status_known.add(suffix)
             self.online.discard(suffix)
             self.invalidate(suffix)
 
@@ -209,9 +224,14 @@ class Hub:
     @callback
     def connection(self, connected):
         if not connected:
+            known = self.status_known.copy()
+            self.status_known.clear()
             self.online.clear()
             for suffix in list(self.states):
                 self.invalidate(suffix)
+                known.discard(suffix)
+            for suffix in known:
+                self.notify(suffix)
 
     async def start(self):
         self.unsubs.append(await mqtt.async_subscribe(self.hass, "tactula/+/status", self.status, qos=0))
@@ -226,6 +246,7 @@ class Hub:
         if self.mirror_task is not None:
             self.mirror_task.cancel()
         self.online.clear()
+        self.status_known.clear()
         for unsub in self.unsubs:
             unsub()
         self.unsubs.clear()

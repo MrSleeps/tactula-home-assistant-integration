@@ -200,3 +200,89 @@ class IdentityTests(IsolatedAsyncioTestCase):
             registry.return_value.async_update_entity.assert_called_once_with(
                 "timer_list.tactula_advanced_timers", device_id="bedroom")
         self.registry.async_update_device.assert_not_called()
+
+    async def test_all_mqtt_devices_discovered_without_timer_module(self):
+        from custom_components.tactula.binary_sensor import async_setup_entry as setup_connection
+
+        extra = SimpleNamespace(id="p4", disabled_by=None, name="Big display",
+                                name_by_user=None, area_id=None)
+        printer = SimpleNamespace(id="printer", disabled_by=None, name="Printer",
+                                  name_by_user=None, area_id=None)
+        pairs = {"eec3f7": self.bedroom, "909dd0": self.office,
+                 "ee710d": extra, "f6b3fc": printer}
+        for suffix, device in pairs.items():
+            device.identifiers = {("mqtt", f"tactula_{suffix}")}
+            self.entries[(("mqtt", f"tactula_{suffix}"), "mqtt-entry")] = device
+        unrelated = SimpleNamespace(identifiers={("mqtt", "tactula_not_a_device")})
+        self.legacy.via_device_id = None
+        self.legacy.name_by_user = "Keep legacy name"
+        self.legacy.area_id = "keep-area"
+        registered = []
+        def create(**kwargs):
+            identifier = next(iter(kwargs["identifiers"]))
+            linked = SimpleNamespace(id=f"linked-{identifier[1]}", area_id=None,
+                                     via_device_id=kwargs["via_device_id"],
+                                     name=kwargs["name"], name_by_user=None)
+            self.entries[(identifier, "tactula-entry")] = linked
+            registered.append(linked)
+            return linked
+        def update(device_id, **changes):
+            device = next(d for d in self.entries.values() if d.id == device_id)
+            for key, value in changes.items():
+                setattr(device, key, value)
+            return device
+        self.registry.async_get_or_create.side_effect = create
+        self.registry.async_update_device.side_effect = update
+        add = Mock()
+        entry = Mock(runtime_data=self.hub)
+        self.online("eec3f7")  # status before platform setup
+        self.online("abcdef")  # status without a registered device is not discovery
+        with patch("custom_components.tactula.binary_sensor.dr.async_entries_for_config_entry",
+                   return_value=[*pairs.values(), unrelated]):
+            await setup_connection(self.hass, entry, add)
+            scan = self.hass.bus.async_listen.call_args.args[1]
+            scan()
+            self.assertEqual(add.call_count, 4)
+            self.assertEqual(len(registered), 3)
+            self.assertEqual(self.legacy.via_device_id, self.bedroom.id)
+            self.assertEqual(self.legacy.name_by_user, "Keep legacy name")
+            self.assertEqual(self.legacy.area_id, "keep-area")
+            self.assertEqual(self.bedroom.name_by_user, "Bedroom Tactula")
+            self.assertEqual(self.bedroom.area_id, "bedroom-area")
+            entities = {call.args[0][0].suffix: call.args[0][0] for call in add.call_args_list}
+            self.assertIs(entities["eec3f7"].device_entry, self.legacy)
+            self.assertTrue(entities["eec3f7"].available)
+            self.assertTrue(entities["eec3f7"].is_on)
+            self.assertFalse(entities["909dd0"].available)
+            self.assertFalse(self.hub.entities)
+            self.online("909dd0")
+            self.assertTrue(entities["909dd0"].is_on)
+            self.hub.status(SimpleNamespace(topic="tactula/909dd0/status", payload="offline"))
+            self.assertTrue(entities["909dd0"].available)
+            self.assertFalse(entities["909dd0"].is_on)
+            self.hub.connection(False)
+            self.assertFalse(entities["eec3f7"].available)
+            # MQTT registry appears after platform setup; existing sensors aren't duplicated.
+            late = SimpleNamespace(id="late", disabled_by=None, name="Late display",
+                                  name_by_user=None, area_id=None,
+                                  identifiers={("mqtt", "tactula_123456")})
+            self.entries[(("mqtt", "tactula_123456"), "mqtt-entry")] = late
+            with patch("custom_components.tactula.binary_sensor.dr.async_entries_for_config_entry",
+                       return_value=[*pairs.values(), late]):
+                scan()
+                self.assertEqual(add.call_count, 5)
+            self.registry.async_remove_device.assert_not_called()
+
+    async def test_discovery_rejects_ambiguous_and_disabled_sources(self):
+        from custom_components.tactula.binary_sensor import sources
+
+        self.bedroom.identifiers = {("mqtt", "tactula_eec3f7")}
+        self.office.identifiers = {("mqtt", "tactula_909dd0")}
+        self.office.disabled_by = "user"
+        self.hass.config_entries.async_entries.return_value.append(
+            SimpleNamespace(entry_id="other-mqtt", disabled_by=None))
+        self.entries[(("mqtt", "tactula_eec3f7"), "other-mqtt")] = SimpleNamespace(
+            id="duplicate", disabled_by=None)
+        with patch("custom_components.tactula.binary_sensor.dr.async_entries_for_config_entry",
+                   return_value=[self.bedroom, self.office]):
+            self.assertEqual(list(sources(self.hub)), [])

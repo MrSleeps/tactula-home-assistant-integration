@@ -22,7 +22,7 @@ def register(hass, hub):
     def resolve(call):
         entities = [entity for entity in hub.entities.values()
                     if entity.available and hub.matches_device_id(entity.suffix, call.data["device_id"])]
-        if not entities:
+        if not entities and not hub.is_tactula_device_id(call.data["device_id"]):
             owner = hub.room_owner(call.data["device_id"])
             candidate = hub.entities.get(owner)
             if candidate and candidate.available:
