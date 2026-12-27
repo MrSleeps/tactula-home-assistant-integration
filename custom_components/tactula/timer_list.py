@@ -46,7 +46,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             # Do not compete with a pre-existing native timer list or a Tactula.
             if any(e.domain == "timer_list" and e.platform != "tactula" for e in existing):
                 continue
-            if any(hub.matches_device_id(suffix, device_id) for suffix in hub.states):
+            if hub.is_tactula_device_id(device_id):
                 continue
             entity = SatelliteTimerList(hub, device)
             hub.aliases[device_id] = entity
