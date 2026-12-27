@@ -11,7 +11,8 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from datetime import timedelta
 from .const import STATE_TTL, COMMAND_TIMEOUT
-from .protocol import command, decode, device_from_topic
+from .protocol import START_ACTIONS, command, decode, device_from_topic
+from .routing import primary_for, projected, mirror_payload
 
 
 class Hub:
@@ -26,6 +27,10 @@ class Hub:
         self.locks = defaultdict(asyncio.Lock)
         self.pending = {}
         self.closed = False
+        self.mirror_task = None
+        self.mirror_at = 0.0
+        self.mirror_requests = {}
+        self.aliases = {}
 
     def device(self, suffix):
         # Identifiers are scoped to a config entry on HA 2026.8+. Never
@@ -73,6 +78,50 @@ class Hub:
         legacy = self.legacy_device(suffix)
         return legacy is not None and legacy.id == device_id
 
+    def devices(self):
+        result = {}
+        for suffix in tuple(self.states):
+            snap = self.fresh(suffix)
+            if snap is not None:
+                device = self.device(suffix)
+                if device is not None:
+                    result[suffix] = (device.area_id, snap)
+        return result
+
+    def room_owner(self, device_id):
+        device = dr.async_get(self.hass).async_get(device_id)
+        if device is None or device.disabled_by:
+            return None
+        return primary_for(device.area_id, self.devices())
+
+    async def mirror_cycle(self):
+        devices = self.devices()
+        for suffix, (_, snap) in devices.items():
+            if not snap.mirrors:
+                continue
+            # A snapshot is replaced atomically, including an empty projection.
+            try:
+                await mqtt.async_publish(self.hass, f"tactula/{suffix}/extensions/advanced-timers/mirror",
+                                         mirror_payload(suffix, devices), qos=0, retain=False)
+            except HomeAssistantError:
+                continue
+
+    async def forward_mirror(self, suffix, instance, request):
+        rid, key, action, number = request
+        try:
+            devices = self.devices()
+            source = devices.get(suffix)
+            if not source or source[1].instance != instance or not source[1].enabled or not source[1].mirrors:
+                return
+            # The current projection authorizes exactly the currently visible run.
+            if not any(row["key"] == key for row in projected(suffix, devices)):
+                return
+            owner, owner_instance, run = key.split(":")
+            await self.send(owner, action, int(run), number, expected_instance=int(owner_instance))
+        except (HomeAssistantError, ValueError):
+            # The source does not assume success; the next projection is authoritative.
+            return
+
     def fresh(self, suffix):
         value = self.states.get(suffix)
         return (value[0] if value and suffix in self.online
@@ -117,10 +166,20 @@ class Hub:
         snap = decode(message.payload)
         if snap is None:
             return
+        previous = self.states.get(suffix)
         self.states[suffix] = (snap, monotonic())
         if self.fresh(suffix) is None:
             return
         self.notify(suffix)
+        if snap.request is not None and snap.enabled and snap.mirrors:
+            rid = snap.request[0]
+            last = self.mirror_requests.get(suffix)
+            if last is None or last[0] != snap.instance or rid > last[1]:
+                self.mirror_requests[suffix] = (snap.instance, rid)
+                # Never replay an action in the first snapshot after a reload,
+                # disconnection or module-instance change.
+                if previous is not None and previous[0].instance == snap.instance:
+                    self.hass.async_create_task(self.forward_mirror(suffix, snap.instance, snap.request))
         if pending := self.pending.get(suffix):
             instance, token, future = pending
             if not future.done():
@@ -134,6 +193,9 @@ class Hub:
 
     @callback
     def expire(self, _now):
+        if not self.closed and any(snap.mirrors for snap, _ in self.states.values()) and mqtt.is_connected(self.hass) and monotonic()-self.mirror_at >= 2 and (self.mirror_task is None or self.mirror_task.done()):
+            self.mirror_at = monotonic()
+            self.mirror_task = self.hass.async_create_task(self.mirror_cycle())
         for suffix, (_, received) in list(self.states.items()):
             if monotonic() - received >= STATE_TTL:
                 self.invalidate(suffix)
@@ -161,6 +223,8 @@ class Hub:
     @callback
     def close(self):
         self.closed = True
+        if self.mirror_task is not None:
+            self.mirror_task.cancel()
         self.online.clear()
         for unsub in self.unsubs:
             unsub()
@@ -177,7 +241,7 @@ class Hub:
                 raise ServiceValidationError("Allow MQTT timer control on the Tactula first")
             if expected_instance is not None and snap.instance != expected_instance:
                 raise ServiceValidationError("Tactula restarted; refresh the timer list")
-            if action == "start_id" and len(snap.records) >= 6:
+            if action in START_ACTIONS and len(snap.records) >= 6:
                 raise ServiceValidationError("All six timer slots are occupied; clear a timer first")
             try:
                 token, payload = command(snap.instance, action, target, number)

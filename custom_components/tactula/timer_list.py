@@ -7,8 +7,17 @@ from homeassistant.components.timer_list import (
 )
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, device_registry as dr
 from homeassistant.util import dt as dt_util
+
+
+# Entity.__init_subclass__ in HA wraps _attr_supported_features on each
+# concrete entity type. Share the raw enum mask, never the wrapped class attr.
+TIMER_FEATURES = (
+    TimerListEntityFeature.CREATE_TIMER | TimerListEntityFeature.PAUSE_TIMER
+    | TimerListEntityFeature.CANCEL_TIMER | TimerListEntityFeature.ADD_TIME
+    | TimerListEntityFeature.REMOVE_TIMER | TimerListEntityFeature.FINISH_TIMER
+)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -24,21 +33,39 @@ async def async_setup_entry(hass, entry, async_add_entities):
             hub.entities[suffix] = entity
             async_add_entities([entity])
 
+    @callback
+    def discover_aliases(_suffix=None):
+        # Explicit opt-in avoids taking over unrelated Assist satellites.
+        for device_id in entry.options.get("satellites", []):
+            if device_id in hub.aliases:
+                continue
+            device = dr.async_get(hass).async_get(device_id)
+            if device is None or device.disabled_by or hub.room_owner(device_id) is None:
+                continue
+            existing = er.async_entries_for_device(er.async_get(hass), device_id, include_disabled_entities=False)
+            # Do not compete with a pre-existing native timer list or a Tactula.
+            if any(e.domain == "timer_list" and e.platform != "tactula" for e in existing):
+                continue
+            if any(hub.matches_device_id(suffix, device_id) for suffix in hub.states):
+                continue
+            entity = SatelliteTimerList(hub, device)
+            hub.aliases[device_id] = entity
+            async_add_entities([entity])
+
+    hub.listeners.append(discover_aliases)
+    entry.async_on_unload(lambda: hub.listeners.remove(discover_aliases))
     hub.listeners.append(discover)
     entry.async_on_unload(lambda: hub.listeners.remove(discover))
     for suffix in tuple(hub.states):
         discover(suffix)
+    discover_aliases()
 
 
 class TactulaTimerList(TimerListEntity):
     _attr_has_entity_name = True
     _attr_name = "Advanced Timers"
     _attr_icon = "mdi:timer-outline"
-    _attr_supported_features = (
-        TimerListEntityFeature.CREATE_TIMER | TimerListEntityFeature.PAUSE_TIMER
-        | TimerListEntityFeature.CANCEL_TIMER | TimerListEntityFeature.ADD_TIME
-        | TimerListEntityFeature.REMOVE_TIMER | TimerListEntityFeature.FINISH_TIMER
-    )
+    _attr_supported_features = TIMER_FEATURES
 
     def __init__(self, hub, suffix, device):
         super().__init__()
@@ -176,12 +203,22 @@ class TactulaTimerList(TimerListEntity):
             return item
         raise ServiceValidationError(translation_domain="timer_list", translation_key="timer_not_found")
 
-    async def async_create_timer(self, *, name, duration):
+    async def async_create_timer(self, *, name, duration, scope=None):
         seconds = duration.total_seconds()
         if not seconds.is_integer() or not 1 <= seconds <= 86399:
             raise ServiceValidationError("Duration must be 1–86399 whole seconds")
         async with self._lock:
-            snap = await self.hub.send(self.suffix, "start_id", name or "", int(seconds))
+            current = self.hub.fresh(self.suffix)
+            if current is None:
+                raise ServiceValidationError("Tactula timer module is unavailable")
+            scope = scope or current.default_scope
+            if scope not in ("local", "room", "global"):
+                raise ServiceValidationError("Invalid timer scope")
+            if scope != "local" and not current.shared:
+                raise ServiceValidationError("Update the Tactula firmware and Advanced Timers for shared timers")
+            # Legacy owners advertise no shared support; preserve start_id.
+            action = "start_id" if scope == "local" else f"start_{scope}_id"
+            snap = await self.hub.send(self.suffix, action, name or "", int(seconds))
             return f"{snap.instance}:{snap.ack_id}"
 
     async def _control(self, timer_id, action, *, permitted=None, number=0, operation=None):
@@ -235,3 +272,68 @@ class TactulaTimerList(TimerListEntity):
 
     async def async_restart_timer(self, timer_id):
         await self._control(timer_id, "restart_id", operation="remove")
+
+
+class SatelliteTimerList(TimerListEntity):
+    """Explicit satellite alias; commands are delegated, never run locally."""
+    _attr_has_entity_name = True
+    _attr_name = "Room timers"
+    _attr_icon = "mdi:timer-outline"
+    _attr_supported_features = TIMER_FEATURES
+
+    def __init__(self, hub, device):
+        super().__init__()
+        self.hub = hub
+        self.device_entry = device
+        self.device_id = device.id
+        self._attr_unique_id = f"satellite_{device.id}_room_timers"
+
+    @property
+    def owner(self):
+        return self.hub.entities.get(self.hub.room_owner(self.device_id))
+
+    @property
+    def available(self):
+        return bool(self.owner and self.owner.available)
+
+    @property
+    def timers(self):
+        return self.owner.timers if self.available else []
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.hub.listeners.append(self._changed)
+        self.async_on_remove(lambda: self.hub.listeners.remove(self._changed))
+
+    @callback
+    def _changed(self, _suffix):
+        self.async_write_ha_state()
+
+    def _owner(self):
+        if not self.available:
+            raise ServiceValidationError("No unambiguous primary Tactula in this room")
+        return self.owner
+
+    async def async_create_timer(self, *, name, duration):
+        return await self._owner().async_create_timer(name=name, duration=duration)
+
+    async def async_pause_timer(self, timer_id):
+        await self._owner().async_pause_timer(timer_id)
+
+    async def async_unpause_timer(self, timer_id):
+        await self._owner().async_unpause_timer(timer_id)
+
+    async def async_cancel_timer(self, timer_id):
+        await self._owner().async_cancel_timer(timer_id)
+
+    async def async_finish_timer(self, timer_id):
+        await self._owner().async_finish_timer(timer_id)
+
+    async def async_remove_timer(self, timer_id):
+        await self._owner().async_remove_timer(timer_id)
+
+    async def async_add_time(self, timer_id, duration):
+        await self._owner().async_add_time(timer_id, duration)
+
+    async def async_restart_timer(self, timer_id):
+        await self._owner().async_restart_timer(timer_id)

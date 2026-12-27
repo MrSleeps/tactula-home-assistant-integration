@@ -1,6 +1,6 @@
 # Tactula Home Assistant Integration
 
-Version **0.1.1 development preview**. Tactula's optional native integration brings the Advanced Timers module into Home Assistant as a real `timer_list` entity. Timers remain device-owned and continue to count without Home Assistant or the network.
+Version **0.2.0 development preview**. Tactula's optional native integration brings the Advanced Timers module into Home Assistant as a real `timer_list` entity. Timers remain device-owned and continue to count without Home Assistant or the network.
 
 ## Requirements
 
@@ -95,3 +95,20 @@ For the initial firmware/module capability rollout, use an isolated candidate pe
 7. Verify HACS installation after a release is published.
 
 See [audit notes](docs/audit.md) for inspected code and native Assist compatibility.
+
+## 0.2.0 development: room and global timers
+
+Requires the corrected candidate firmware and Advanced Timers module. Local timers remain authoritative on the device where they are created: HA coordinates visibility and remote actions, but never runs another countdown or plays completion audio. Assign each Tactula and external voice satellite to its HA area. The sole enabled Tactula is the room primary; when several are in the same area, mark exactly one **Primary display for Home Assistant room** in its module settings. No ambiguous fallback is made.
+
+- In the Tactula web UI choose local, room or global default; use the scope switch in the custom timer editor for a per-timer override.
+- Enable **Display shared room and global timers** on each receiving display.
+- In HA integration Configure, select external voice satellite devices to opt into a native room timer-list alias. The alias resolves the room primary dynamically and delegates requests. A satellite with an existing non-Tactula timer list is not overridden. Test native Assist selection in the actual pipeline (including aliases and area disambiguation) before release.
+- `tactula.start_timer` accepts `scope: local|room|global`. The existing device target can be an originating Tactula or an external satellite device in an area with an unambiguous primary. Native Assist starts use the owner's configured default; explicit global voice wording is not added to built-in HA sentences.
+- Mirrored cards show up to six remote timers, with controls forwarded to the owner. MQTT payloads are non-retained and bounded, records use owner instance and run ID, and stale state expires. No HA/internet is needed for an already-running owned timer; shared projections require HA and MQTT.
+- Receiver never plays completion audio. Owner's configured completion route and quiet settings remain in effect.
+
+Development acceptance: verify two displays in one area and a third in another, Dot and Tactula native Assist starts, primary ambiguity, legacy module/firmware, mirrored pause/add/restart/cancel, disconnect and reload, exactly one completion notification, and both S3/P4 builds. The options flow and native satellite aliases require HA Core 2026.12.2 runtime testing.
+
+### Satellites that already have a native timer list
+
+A satellite may already expose its own timer_list (for example techo5 Echo Dot). The opt-in room alias intentionally does not compete with an enabled native list. If you want the display to own the satellite's timers and be the only completion notifier, first clear any active timers on the satellite, then disable just that satellite's native timer-list entity in Home Assistant (not the satellite device or Assist entity). Select the satellite in Tactula integration options and confirm that its Room timers alias is available. This is reversible: remove the alias selection, reload the integration and re-enable the original native list. Verify the native Assist pipeline actually selects the alias before relying on it. Existing HA timer-list actions that target the original entity may need to be retargeted.
