@@ -1,6 +1,6 @@
 # Tactula Home Assistant Integration
 
-Version **0.2.0** (requires compatible Tactula 3.3 builds; install the matching released HACS version when available). Tactula's optional native integration brings the Advanced Timers module into Home Assistant as a real `timer_list` entity. Timers remain device-owned and continue to count without Home Assistant or the network.
+Version **0.3.0** (requires compatible Tactula 3.3 builds; install the matching released HACS version when available). Tactula's optional native integration brings the Advanced Timers module into Home Assistant as a real `timer_list` entity. Timers remain device-owned and continue to count without Home Assistant or the network.
 
 ## Requirements
 
