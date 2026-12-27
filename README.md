@@ -1,13 +1,13 @@
 # Tactula Home Assistant Integration
 
-Version **0.2.0 development preview**. Tactula's optional native integration brings the Advanced Timers module into Home Assistant as a real `timer_list` entity. Timers remain device-owned and continue to count without Home Assistant or the network.
+Version **0.2.0** (requires compatible Tactula 3.3 builds; install the matching released HACS version when available). Tactula's optional native integration brings the Advanced Timers module into Home Assistant as a real `timer_list` entity. Timers remain device-owned and continue to count without Home Assistant or the network.
 
 ## Requirements
 
 - Home Assistant Core **2026.12.2 or later** (the first supported/test-target version; earlier versions are not supported).
 - A configured Home Assistant MQTT integration, using the same trusted broker as Tactula.
-- Tactula firmware with the optional MQTT state SDK ([firmware PR #359](https://github.com/MrSleeps/ESP32-Touchscreen-bedroom/pull/359)).
-- The matching Advanced Timers ELF ([modules PR #83](https://github.com/MrSleeps/tactula-Modules/pull/83)), running with **Allow MQTT timer control** enabled.
+- Tactula 3.3 firmware with the MQTT state SDK ([firmware source](https://github.com/MrSleeps/ESP32-Touchscreen-bedroom)).
+- The matching Advanced Timers module ([user guide](https://github.com/MrSleeps/tactula-Modules/blob/main/modules/advanced-timers/USER_GUIDE.md)), running with **Allow MQTT timer control** enabled.
 - For voice commands, a working Home Assistant Assist pipeline. Tactula Voice Assist must pass its registered device ID (already implemented in compatible Voice Assist builds).
 
 No Companion app, extra broker connection, API token or manual YAML is required. Existing MQTT devices, entities, notifications and legacy command topics remain untouched.
@@ -37,7 +37,7 @@ Using Home Assistant's native Assist conversation agent, speak from the intended
 - "Add two minutes to the pasta timer"
 - "Cancel the pasta timer"
 
-These use the built-in Home Assistant timer intents; no custom sentences or replacement intent handlers are installed. Home Assistant selects the timer list attached to the originating device for a new timer. It also uses device and area context for finding existing timers; explicit room qualifiers for status/control depend on native Assist's language and matching behavior. In this version, a bare start request from a different voice satellite or text Assist does not automatically route to a Tactula in its area. Explicitly target the desired device in an action instead. Other conversation agents have their own timer support.
+These use the built-in Home Assistant timer intents; no custom sentences or replacement intent handlers are installed. Home Assistant selects the timer list attached to the originating device for a new timer. It also uses device and area context for finding existing timers; explicit room qualifiers for status/control depend on native Assist's language and matching behavior. For an external satellite, opt into its room timer-list alias in Configure and ensure its area has an unambiguous primary display. A bare start from an unpaired satellite or text Assist does not automatically route to a Tactula. Explicitly target the desired device in an action instead. Other conversation agents have their own timer support.
 
 Native intent integration relies on Home Assistant's 2026.12.2 timer-list implementation and must be tested with the actual pipeline. Home Assistant's own delayed-command timers and other satellites are not replaced.
 
@@ -96,9 +96,9 @@ For the initial firmware/module capability rollout, use an isolated candidate pe
 
 See [audit notes](docs/audit.md) for inspected code and native Assist compatibility.
 
-## 0.2.0 development: room and global timers
+## 0.2.0: room and global timers
 
-Requires the corrected candidate firmware and Advanced Timers module. Local timers remain authoritative on the device where they are created: HA coordinates visibility and remote actions, but never runs another countdown or plays completion audio. Assign each Tactula and external voice satellite to its HA area. The sole enabled Tactula is the room primary; when several are in the same area, mark exactly one **Primary display for Home Assistant room** in its module settings. No ambiguous fallback is made.
+Requires the matching Tactula 3.3 firmware and Advanced Timers module. Local timers remain authoritative on the device where they are created: HA coordinates visibility and remote actions, but never runs another countdown or plays completion audio. Assign each Tactula and external voice satellite to its HA area. The sole enabled Tactula is the room primary; when several are in the same area, mark exactly one **Primary display for Home Assistant room** in its module settings. No ambiguous fallback is made.
 
 - In the Tactula web UI choose local, room or global default; use the scope switch in the custom timer editor for a per-timer override.
 - Enable **Display shared room and global timers** on each receiving display.
@@ -107,7 +107,7 @@ Requires the corrected candidate firmware and Advanced Timers module. Local time
 - Mirrored cards show up to six remote timers, with controls forwarded to the owner. MQTT payloads are non-retained and bounded, records use owner instance and run ID, and stale state expires. No HA/internet is needed for an already-running owned timer; shared projections require HA and MQTT.
 - Receiver never plays completion audio. Owner's configured completion route and quiet settings remain in effect.
 
-Development acceptance: verify two displays in one area and a third in another, Dot and Tactula native Assist starts, primary ambiguity, legacy module/firmware, mirrored pause/add/restart/cancel, disconnect and reload, exactly one completion notification, and both S3/P4 builds. The options flow and native satellite aliases require HA Core 2026.12.2 runtime testing.
+Acceptance checklist (Waveshare 7B/techo5 routing and native Sonos repeat playback exercised; other combinations pending): verify two displays in one area and a third in another, Dot and Tactula native Assist starts, primary ambiguity, legacy module/firmware, mirrored pause/add/restart/cancel, disconnect and reload, exactly one completion notification, and both S3/P4 builds. The options flow and native satellite aliases require HA Core 2026.12.2 runtime testing.
 
 ### Satellites that already have a native timer list
 
